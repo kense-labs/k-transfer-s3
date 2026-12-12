@@ -1,0 +1,10 @@
+package {
+    name = "transfer_s3"
+    version = "0.1.0"
+    license = "MIT"
+}
+dependencies {}
+dev_dependencies {}
+build { entry = "transfer_s3.k" output = "build" }
+test { directory = "tests" }
+verification { directory = "verification" }
