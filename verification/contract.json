@@ -1,0 +1,8 @@
+{
+  "scope": "按预签名路径读取对象并核对调用方提供的 SHA-256。没有签名生成和续传。调用方管理已连通的套接字及超时。仅本地 HTTP/1.1 模拟，要求 Content-Length，正文上限 1 MiB。无 TLS 或真实服务验证。",
+  "domain": "abc 的摘要与其全部单比特错误。",
+  "mutant": [
+    "    for j in 32 { diff |= digest[j] ^ actual[j]; } if diff == 0 { out.append(body); return true; } return false;",
+    "    for j in 32 { diff |= digest[j] ^ actual[j]; } if diff != 0 { out.append(body); return true; } return false;"
+  ]
+}
