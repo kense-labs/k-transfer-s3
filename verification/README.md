@@ -1,19 +1,19 @@
 # 有限域契约验证
 
-- 实现提交 `724279f5736281dd185878ebbb028e0edc3dbd90`，工具 `k v0.2.2-1-gad64ed9-dirty (runtime 2f7840622c2e)`
-- [端到端程序](../tests/e2e.k) 通过。验证范围为按预签名路径读取对象并核对调用方提供的 SHA-256。没有签名生成和续传。调用方管理已连通的套接字及超时。仅本地 HTTP/1.1 模拟，要求 Content-Length，正文上限 1 MiB。无 TLS 或真实服务验证。
-- [独立判据及枚举](model.k) 生成 257 个观察值，期望为真的有 1 个，为假的有 256 个。
-- 输入边界为abc 的摘要与其全部单比特错误。
-- 契约文件 SHA-256 为 `cb7945aadcbc55bbf5994e1026eab9fec5514dfb7a524803fc270fcda8816c15`。
+- 实现提交 `c691db6fa2c97f850c9c3179ec33573eadd13182`，工具 `k v0.4.1-65-gaa152f5 (runtime ad0b647c1a57)`
+- [端到端程序](../tests/e2e.k) 通过。验证范围为纯 K 对象存储（S3）客户端。保留预签名 GET 校验，新增 AWS Signature V4（HMAC-SHA256、会话令牌与排序用户元数据）、TLS 1.3（X25519、ChaCha20-Poly1305、P-256 服务端链校验、分块发送与 NewSessionTicket 跳过）和 HTTP/1.1（Content-Length、chunked 与 HEAD/204 无正文帧）。支持路径与虚拟主机寻址、BucketExists、PutObject、HeadObject、GetObject、DeleteObject、ListObjectsV2 分页及续页环路检测、目录前缀边界和 K3s 快照保留期裁剪计划。未实现分段上传、预签名 URL 生成、自动重传、代理路由或完整 PKIX 吊销检查。
+- [独立判据及枚举](model.k) 生成 593 个观察值，期望为真的有 100 个，为假的有 493 个。
+- 输入边界为保留 abc 摘要及全部单比特错误 257 项；新增 64 项目录边界与元数据路径组合、48 项桶寻址与目标编码组合、64 项 HTTP/1.1 响应帧与走私拒绝组合、64 项 ListObjectsV2 XML 解析与失败保留组合、48 项 SigV4 签名边界组合及 48 项快照保留期排序与裁剪组合，共 593 项。真实 TLS 1.3 与上游 S3 网关互操作另行联测。
+- 契约文件 SHA-256 为 `d40a9d462e6ebb8501efff8e65be078ed3f28204e9fe9419f4f6313ca53d794a`。
 
 ## 结果
 
 ```text
-states: 513 generated, 257 distinct, 0 left on queue, depth 2
-actions (times enabled): Done=256 Evaluate=256
+states: 1185 generated, 593 distinct, 0 left on queue, depth 2
+actions (times enabled): Done=592 Evaluate=592
 VERDICT: PASS
-states: 515 generated, 258 distinct, 0 left on queue, depth 2
-actions (times enabled): Done=257 Evaluate=257
+states: 1187 generated, 594 distinct, 0 left on queue, depth 2
+actions (times enabled): Done=593 Evaluate=593
 VERDICT: PASS
 ```
 
@@ -21,7 +21,7 @@ TLC 穷举前 N−1 和全部 N 个观察值。每个编号由 K 测试程序的
 
 ## 反例
 
-在临时副本把 `    for j in 32 { diff |= digest[j] ^ actual[j]; } if diff == 0 { out.append(body); return true; } return false;` 改为 `    for j in 32 { diff |= digest[j] ^ actual[j]; } if diff != 0 { out.append(body); return true; } return false;` 后，第 0 号观察值出现反例。预期 1，实际 0，后置条件 1。模型中反转 Observed 判断也触发 ContractHolds 违规。原始源码未被更改。
+在临时副本把 `return starts_with(key, str(folder, "/"));` 改为 `return starts_with(key, folder);` 后，第 266 号观察值出现反例。预期 0，实际 1，后置条件 1。模型中反转 Observed 判断也触发 ContractHolds 违规。原始源码未被更改。
 
 ## 复核
 
