@@ -1,6 +1,6 @@
 package {
     name = "transfer_s3"
-    version = "0.2.0"
+    version = "0.2.1"
     license = "MIT"
     edition = "2026"
     description = "K0501 K 对象存储客户端 (网络服务 / 文件传输)"

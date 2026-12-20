@@ -1,6 +1,7 @@
 import std;
 import transfer_s3 from "..";
 import net;
+import os;
 
 fn check_sigv4_vectors() {
     let empty_hash = transfer_s3::sha256_hex("");
@@ -85,6 +86,16 @@ fn check_response_framing() {
 }
 
 fn main() {
+    let av = args();
+    if av.len == 3 && av[1] == "--flood" {
+        let port, ok = parse_int(av[2]); assert(ok);
+        let fl = net::listen_tcp("127.0.0.1", port as i32); assert(fl > 0); defer net::close(fl);
+        write_stderr("READY\n");
+        let fp = net::accept(fl, 3000); assert(fp > 0); defer net::close(fp);
+        var chunk: u8[>..] = []; for j in 8192 { chunk.push('A'); }
+        for k in 135 { if !net::write_all(fp, chunk) { break; } }
+        return;
+    }
     let l = net::listen_tcp("127.0.0.1", 0); assert(l > 0); defer net::close(l);
     let c = net::connect_tcp("127.0.0.1", net::local_port(l), 1000); let peer = net::accept(l, 1000);
     assert(c > 0 && peer > 0); defer net::close(peer); defer net::close(c);
@@ -101,5 +112,59 @@ fn main() {
     check_sigv4_vectors();
     check_xml_and_retention();
     check_response_framing();
+    check_extra_s3_branches();
     print("E2E OK");
+}
+
+fn check_extra_s3_branches() {
+    // sha256 multi-chunk update (lines 154-161) & hmac >64B key (line 284) & bytes_less prefix (line 316) & confirm mismatch (line 234)
+    var st = transfer_s3::sha256_init();
+    transfer_s3::sha256_update(st, "0123456789");
+    transfer_s3::sha256_update(st, "012345678901234567890123456789012345678901234567890123456789");
+    let _ = transfer_s3::sha256_final(st);
+    let long_key = "0123456789012345678901234567890123456789012345678901234567890123456789";
+    let _ = transfer_s3::hmac_sha256(long_key, "msg");
+    assert(transfer_s3::bytes_less("ab", "abc") && !transfer_s3::bytes_less("abc", "ab"));
+    var out_c = str("");
+    assert(!transfer_s3::confirm("abc", transfer_s3::sha256("xyz")[..], out_c));
+    assert(transfer_s3::parse_http_month("Foo") == 0);
+
+    // parse_s3_response HEAD/204, chunked trailers, Content-Length, close-delimited EOF (lines 702-766)
+    var b: u8[>..] = []; var wm = transfer_s3::WireMeta { .. };
+    assert(transfer_s3::parse_s3_response("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n", "HEAD", 1024, false, b, wm) == 1 && wm.size == 5);
+    assert(transfer_s3::parse_s3_response("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nextra", "HEAD", 1024, false, b, wm) == -1);
+    assert(transfer_s3::parse_s3_response("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\na\r\n0\r\nX-Tr: 1\r\n\r\n", "GET", 1024, false, b, wm) == 1);
+    assert(transfer_s3::parse_s3_response("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nX-Tr: 1", "GET", 1024, false, b, wm) == 0);
+    assert(transfer_s3::parse_s3_response("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nX-Tr: 1\r\n\r\nzz", "GET", 1024, false, b, wm) == -1);
+    b.clear();
+    assert(transfer_s3::parse_s3_response("HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc", "GET", 1024, false, b, wm) == 1 && b[..] == "abc");
+    assert(transfer_s3::parse_s3_response("HTTP/1.1 200 OK\r\nContent-Length: 2000\r\n\r\n", "GET", 1024, false, b, wm) == -2);
+    assert(transfer_s3::parse_s3_response("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nab", "GET", 1024, false, b, wm) == 0);
+    assert(transfer_s3::parse_s3_response("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nab", "GET", 1024, true, b, wm) == -1);
+    assert(transfer_s3::parse_s3_response("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nabc", "GET", 1024, true, b, wm) == -1);
+    b.clear();
+    assert(transfer_s3::parse_s3_response("HTTP/1.1 200 OK\r\n\r\nabc", "GET", 1024, false, b, wm) == 0);
+    assert(transfer_s3::parse_s3_response("HTTP/1.1 200 OK\r\n\r\nabc", "GET", 1024, true, b, wm) == 1 && b[..] == "abc");
+    assert(transfer_s3::parse_s3_response("HTTP/1.1 200 OK\r\n\r\nabcd", "GET", 2, true, b, wm) == -2);
+
+    // XML entities (&apos;, &#x..;, &#..;, errors), xml_find_gt EOF, trailing root text, IsTruncated false
+    var rows: transfer_s3::ObjectSummary[>..] = []; var trunc = true; var tok = str("");
+    assert(transfer_s3::parse_list_v2_xml("<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>a&apos;&#x41;&#x6a;&#x4F;&#66;</Key><LastModified>2026-12-13T01:55:00Z</LastModified><ETag>\"e\"</ETag><Size>1</Size></Contents></ListBucketResult>", rows, trunc, tok) && !trunc && rows.len == 1 && rows[0].key[..] == "a'AjOB");
+    assert(!transfer_s3::parse_list_v2_xml("<ListBucketResult><IsTruncated>false</IsTruncated><NextContinuationToken>&bogus;</NextContinuationToken></ListBucketResult>", rows, trunc, tok));
+    assert(!transfer_s3::parse_list_v2_xml("<ListBucketResult><IsTruncated>false</IsTruncated><NextContinuationToken>&#xZZ;</NextContinuationToken></ListBucketResult>", rows, trunc, tok));
+    assert(!transfer_s3::parse_list_v2_xml("<ListBucketResult><IsTruncated>false</IsTruncated><NextContinuationToken>&#x01;</NextContinuationToken></ListBucketResult>", rows, trunc, tok));
+    assert(!transfer_s3::parse_list_v2_xml("<ListBucketResult><IsTruncated>false</IsTruncated><NextContinuationToken>&#5;</NextContinuationToken></ListBucketResult>", rows, trunc, tok));
+    assert(!transfer_s3::parse_list_v2_xml("junk<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>", rows, trunc, tok));
+    assert(!transfer_s3::parse_list_v2_xml("<ListBucketResult", rows, trunc, tok));
+
+    // Line 76: response exceeding 1064964 bytes without completing headers via child flooder
+    let probe = net::listen_tcp("127.0.0.1", 0); assert(probe > 0); let bport = net::local_port(probe); net::close(probe);
+    let ch = proc_spawn_ex(str("k\0run\0tests/e2e.k\0--\0--flood\0", bport, "\0\0"), "", "", true, "", false, true); assert(ch > 0);
+    var rdy = str("");
+    for tk in 200 { if (proc_poll(ch, 20) & 2) != 0 { let rn = proc_read_err(ch, rdy, 64); if rn > 0 && find(rdy, "READY") >= 0 { break; } } }
+    let ffd = net::connect_tcp("127.0.0.1", bport, 1000); assert(ffd > 0);
+    var fout: u8[>..] = [];
+    assert(!transfer_s3::get_object(ffd, "local", "/b/k", transfer_s3::sha256("")[..], fout));
+    net::close(ffd);
+    proc_wait(ch); proc_close(ch);
 }
