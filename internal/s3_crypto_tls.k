@@ -760,7 +760,7 @@ fn receive_app(fd: i64, channel: Channel&, data: u8[>..]&) -> i64 {
         let rc = receive_record_eof(fd, packet);
         if rc == 0 { reset(channel); return 0; }
         if rc < 0 { reset(channel); return -1; }
-        var kind: u8 = 0;
+        var kind:  u8      = 0;
         var plain: u8[>..] = [];
         if !decrypt_any(channel.rx, packet, kind, plain) { reset(channel); return -1; }
         if kind == 23 {
