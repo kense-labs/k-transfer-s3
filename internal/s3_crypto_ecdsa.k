@@ -4,15 +4,15 @@ import .s3_modular;
 import .s3_digest_sha2;
 struct Point { x: s3_modular::Num = s3_modular::Num { .. }, y: s3_modular::Num = s3_modular::Num { .. }, z: s3_modular::Num = s3_modular::Num { .. } }
 struct PublicKey { point: Point = Point { .. }, active: bool = false }
-fn ecdsa_diagnostic(rc: i64) -> const u8[:] { if rc == 0 { return "ok"; } if rc == 1 { return "invalid P-256 public key"; } if rc == 2 { return "unsupported algorithm"; } if rc == 3 { return "invalid signature encoding"; } return "signature mismatch"; }
-fn prime() -> s3_modular::Field { return s3_modular::field("\xff\xff\xff\xff\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff"); }
-fn order() -> s3_modular::Field { return s3_modular::field("\xff\xff\xff\xff\x00\x00\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\xbc\xe6\xfa\xad\xa7\x17\x9e\x84\xf3\xb9\xca\xc2\xfc\x63\x25\x51"); }
-fn base(f: const s3_modular::Field&) -> Point {
+inline fn ecdsa_diagnostic(rc: i64) -> const u8[:] { if rc == 0 { return "ok"; } if rc == 1 { return "invalid P-256 public key"; } if rc == 2 { return "unsupported algorithm"; } if rc == 3 { return "invalid signature encoding"; } return "signature mismatch"; }
+inline fn prime() -> s3_modular::Field { return s3_modular::field("\xff\xff\xff\xff\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff"); }
+inline fn order() -> s3_modular::Field { return s3_modular::field("\xff\xff\xff\xff\x00\x00\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\xbc\xe6\xfa\xad\xa7\x17\x9e\x84\xf3\xb9\xca\xc2\xfc\x63\x25\x51"); }
+inline fn base(f: const s3_modular::Field&) -> Point {
     return Point { x: s3_modular::enter(f, s3_modular::load("\x6b\x17\xd1\xf2\xe1\x2c\x42\x47\xf8\xbc\xe6\xe5\x63\xa4\x40\xf2\x77\x03\x7d\x81\x2d\xeb\x33\xa0\xf4\xa1\x39\x45\xd8\x98\xc2\x96")), y: s3_modular::enter(f, s3_modular::load("\x4f\xe3\x42\xe2\xfe\x1a\x7f\x9b\x8e\xe7\xeb\x4a\x7c\x0f\x9e\x16\x2b\xce\x33\x57\x6b\x31\x5e\xce\xcb\xb6\x40\x68\x37\xbf\x51\xf5")), z: f.one };
 }
-fn twice(f: const s3_modular::Field&, a: s3_modular::Num) -> s3_modular::Num { return s3_modular::add(f, a, a); }
-fn square(f: const s3_modular::Field&, a: s3_modular::Num) -> s3_modular::Num { return s3_modular::mul(f, a, a); }
-fn inverse(f: const s3_modular::Field&, a: s3_modular::Num) -> s3_modular::Num {
+inline fn twice(f: const s3_modular::Field&, a: s3_modular::Num) -> s3_modular::Num { return s3_modular::add(f, a, a); }
+inline fn square(f: const s3_modular::Field&, a: s3_modular::Num) -> s3_modular::Num { return s3_modular::mul(f, a, a); }
+inline fn inverse(f: const s3_modular::Field&, a: s3_modular::Num) -> s3_modular::Num {
     let exp = s3_modular::sub_raw(f.modulus, s3_modular::small(2), 8); return s3_modular::power(f, a, exp, 256);
 }
 // Jacobian point doubling for a = -3.
@@ -38,7 +38,7 @@ fn plus(f: const s3_modular::Field&, p: Point, q: Point) -> Point {
     let y = s3_modular::sub(f, s3_modular::mul(f, r, s3_modular::sub(f, v, x)), s3_modular::mul(f, p.y, hhh));
     return Point { x: x, y: y, z: s3_modular::mul(f, p.z, h) };
 }
-fn release(key: PublicKey&) { key = PublicKey { .. }; }
+inline fn release(key: PublicKey&) { key = PublicKey { .. }; }
 fn init(key: PublicKey&, encoded: const u8[:]) -> i64 {
     if encoded.len != 65 || encoded[0] != 4 { return 1; }
     let f = prime(); let x = s3_modular::load(encoded[1..33]); let y = s3_modular::load(encoded[33..]);
@@ -48,7 +48,7 @@ fn init(key: PublicKey&, encoded: const u8[:]) -> i64 {
     if s3_modular::cmp(square(f, b), rhs, 8) != 0 { return 1; }
     key = PublicKey { point: Point { x: a, y: b, z: f.one }, active: true }; return 0;
 }
-fn integer(s: const u8[:], p: i64&, value: s3_modular::Num&) -> bool {
+inline fn integer(s: const u8[:], p: i64&, value: s3_modular::Num&) -> bool {
     if s.len - p < 3 || s[p] != 2 { return false; } let size = s[p + 1] as i64; p += 2;
     if size < 1 || size > 33 || size > s.len - p || s[p] >= 128 { return false; }
     let end = p + size; if s[p] == 0 && size > 1 { if s[p + 1] < 128 { return false; } p += 1; }
@@ -92,7 +92,7 @@ fn mac256(key: const u8[:], data: const u8[:]) -> u8[32] {
     s3_digest_sha2::sha256_update(g, mid);
     return s3_digest_sha2::sha256_final(g);
 }
-fn reduce_order(n: const s3_modular::Field&, x: s3_modular::Num) -> s3_modular::Num {
+inline fn reduce_order(n: const s3_modular::Field&, x: s3_modular::Num) -> s3_modular::Num {
     if s3_modular::cmp(x, n.modulus, 8) >= 0 { return s3_modular::sub_raw(x, n.modulus, 8); }
     return x;
 }
